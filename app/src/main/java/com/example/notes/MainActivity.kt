@@ -4,7 +4,9 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import com.example.notes.ui.NoteListScreen
+import androidx.navigation.compose.rememberNavController
+import com.example.notes.data.NoteRepository
+import com.example.notes.navigation.NavGraph
 import com.example.notes.ui.theme.NotesTheme
 
 class MainActivity : ComponentActivity() {
@@ -14,9 +16,16 @@ class MainActivity : ComponentActivity() {
 
         enableEdgeToEdge()
 
+        val repository = NoteRepository(applicationContext)
+
         setContent {
             NotesTheme {
-                NoteListScreen()
+                val navController = rememberNavController()
+
+                NavGraph(
+                    navController = navController,
+                    repository = repository
+                )
             }
         }
     }

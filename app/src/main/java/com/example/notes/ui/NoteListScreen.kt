@@ -1,26 +1,38 @@
 package com.example.notes.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.example.notes.data.Note
+import com.example.notes.data.NoteRepository
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NoteListScreen() {
-    val notes = remember { mutableStateListOf<Note>() }
+fun NoteListScreen(
+    repository: NoteRepository,
+    onNoteClick: (String) -> Unit
+) {
+    var notes by remember { mutableStateOf(repository.getNotes()) }
+    var showAddDialog by remember { mutableStateOf(false) }
 
-    var showDialog by remember { mutableStateOf(false) }
-    var noteToEdit by remember { mutableStateOf<Note?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    fun refresh() {
+        notes = repository.getNotes()
+    }
 
     Scaffold(
         topBar = {
@@ -29,15 +41,11 @@ fun NoteListScreen() {
             )
         },
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = {
-                    noteToEdit = null
-                    showDialog = true
-                }
-            ) {
+            FloatingActionButton(onClick = { showAddDialog = true }) {
                 Icon(Icons.Default.Add, contentDescription = "Добавить заметку")
             }
-        }
+        },
+        snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { paddingValues ->
 
         if (notes.isEmpty()) {
@@ -60,12 +68,19 @@ fun NoteListScreen() {
                 items(notes, key = { it.id }) { note ->
                     NoteCard(
                         note = note,
-                        onEdit = {
-                            noteToEdit = note
-                            showDialog = true
-                        },
+                        onClick = { onNoteClick(note.id) },
                         onDelete = {
-                            notes.remove(note)
+                            repository.deleteNote(note.id)
+                            refresh()
+                            scope.launch {
+                                snackbarHostState.showSnackbar("Заметка удалена")
+                            }
+                        },
+                        onToggleImportant = {
+                            repository.updateNote(
+                                note.copy(isImportant = !note.isImportant)
+                            )
+                            refresh()
                         }
                     )
                 }
@@ -73,33 +88,24 @@ fun NoteListScreen() {
         }
     }
 
-    if (showDialog) {
+    if (showAddDialog) {
         NoteEditDialog(
-            note = noteToEdit,
-            onDismiss = {
-                showDialog = false
-                noteToEdit = null
-            },
-            onConfirm = { title, content ->
-                if (noteToEdit == null) {
-                    notes.add(
-                        Note(
-                            title = title,
-                            content = content
-                        )
+            title = "Новая заметка",
+            onDismiss = { showAddDialog = false },
+            onConfirm = { title, content, important ->
+                repository.addNote(
+                    Note(
+                        title = title,
+                        content = content,
+                        isImportant = important
                     )
-                } else {
-                    val index = notes.indexOfFirst { it.id == noteToEdit!!.id }
-                    if (index != -1) {
-                        notes[index] = noteToEdit!!.copy(
-                            title = title,
-                            content = content
-                        )
-                    }
-                }
+                )
+                refresh()
+                showAddDialog = false
 
-                showDialog = false
-                noteToEdit = null
+                scope.launch {
+                    snackbarHostState.showSnackbar("Заметка добавлена")
+                }
             }
         )
     }
@@ -108,11 +114,14 @@ fun NoteListScreen() {
 @Composable
 fun NoteCard(
     note: Note,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit
+    onClick: () -> Unit,
+    onDelete: () -> Unit,
+    onToggleImportant: () -> Unit
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() },
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Row(
@@ -132,15 +141,25 @@ fun NoteCard(
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = note.content,
-                        style = MaterialTheme.typography.bodyMedium
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 2
                     )
                 }
             }
 
-            IconButton(onClick = onEdit) {
+            IconButton(onClick = onToggleImportant) {
                 Icon(
-                    Icons.Default.Edit,
-                    contentDescription = "Редактировать"
+                    imageVector = if (note.isImportant) {
+                        Icons.Filled.Star
+                    } else {
+                        Icons.Outlined.StarBorder
+                    },
+                    contentDescription = "Важная заметка",
+                    tint = if (note.isImportant) {
+                        Color(0xFFFFC107)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                 )
             }
 
@@ -156,29 +175,25 @@ fun NoteCard(
 
 @Composable
 fun NoteEditDialog(
-    note: Note?,
+    title: String,
+    initialTitle: String = "",
+    initialContent: String = "",
+    initialImportant: Boolean = false,
     onDismiss: () -> Unit,
-    onConfirm: (String, String) -> Unit
+    onConfirm: (String, String, Boolean) -> Unit
 ) {
-    var title by remember(note) { mutableStateOf(note?.title ?: "") }
-    var content by remember(note) { mutableStateOf(note?.content ?: "") }
+    var noteTitle by remember { mutableStateOf(initialTitle) }
+    var noteContent by remember { mutableStateOf(initialContent) }
+    var isImportant by remember { mutableStateOf(initialImportant) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = {
-            Text(
-                if (note == null) {
-                    "Новая заметка"
-                } else {
-                    "Редактирование заметки"
-                }
-            )
-        },
+        title = { Text(title) },
         text = {
             Column {
                 OutlinedTextField(
-                    value = title,
-                    onValueChange = { title = it },
+                    value = noteTitle,
+                    onValueChange = { noteTitle = it },
                     label = { Text("Заголовок") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
@@ -187,19 +202,29 @@ fun NoteEditDialog(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 OutlinedTextField(
-                    value = content,
-                    onValueChange = { content = it },
+                    value = noteContent,
+                    onValueChange = { noteContent = it },
                     label = { Text("Текст заметки") },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(140.dp)
                 )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Row {
+                    Checkbox(
+                        checked = isImportant,
+                        onCheckedChange = { isImportant = it }
+                    )
+                    Text("Важная заметка")
+                }
             }
         },
         confirmButton = {
             TextButton(
                 onClick = {
-                    onConfirm(title, content)
+                    onConfirm(noteTitle, noteContent, isImportant)
                 }
             ) {
                 Text("Сохранить")
