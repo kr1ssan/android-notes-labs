@@ -8,6 +8,7 @@ class NoteRepository(context: Context) {
 
     private val prefs = context.getSharedPreferences("notes_prefs", Context.MODE_PRIVATE)
     private val gson = Gson()
+    private val apiService = NotesApiService.create()
 
     private val keyNotes = "notes_list"
 
@@ -43,5 +44,46 @@ class NoteRepository(context: Context) {
             note.id != id
         }
         saveNotes(notes)
+    }
+
+    suspend fun syncWithServer(): String? {
+        return try {
+            val response = apiService.getNotes()
+
+            if (response.isSuccessful) {
+                val remoteNotes = response.body()?.notes ?: emptyList()
+                mergeWithLocal(remoteNotes)
+                null
+            } else {
+                "Ошибка сервера: ${response.code()}"
+            }
+        } catch (e: Exception) {
+            "Нет соединения с сервером"
+        }
+    }
+
+    private fun mergeWithLocal(remoteNotes: List<RemoteNote>) {
+        val localNotes = getNotes()
+        val localMap = localNotes.associateBy { it.id }
+
+        val mergedRemoteNotes = remoteNotes.map { remote ->
+            val existing = localMap[remote.id]
+
+            Note(
+                id = remote.id,
+                title = remote.title,
+                content = remote.content,
+                isImportant = existing?.isImportant ?: false,
+                isCompleted = existing?.isCompleted ?: false
+            )
+        }
+
+        val remoteIds = remoteNotes.map { it.id }.toSet()
+
+        val localOnlyNotes = localNotes.filter { local ->
+            local.id !in remoteIds
+        }
+
+        saveNotes(localOnlyNotes + mergedRemoteNotes)
     }
 }

@@ -7,12 +7,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.example.notes.data.Note
 import com.example.notes.data.NoteRepository
@@ -26,6 +28,7 @@ fun NoteListScreen(
 ) {
     var notes by remember { mutableStateOf(repository.getNotes()) }
     var showAddDialog by remember { mutableStateOf(false) }
+    var isLoading by remember { mutableStateOf(false) }
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -37,7 +40,31 @@ fun NoteListScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Мои заметки") }
+                title = { Text("Мои заметки") },
+                actions = {
+                    IconButton(
+                        onClick = {
+                            scope.launch {
+                                isLoading = true
+
+                                val error = repository.syncWithServer()
+
+                                isLoading = false
+                                refresh()
+
+                                snackbarHostState.showSnackbar(
+                                    error ?: "Заметки обновлены"
+                                )
+                            }
+                        },
+                        enabled = !isLoading
+                    ) {
+                        Icon(
+                            Icons.Default.Refresh,
+                            contentDescription = "Обновить"
+                        )
+                    }
+                }
             )
         },
         floatingActionButton = {
@@ -72,6 +99,7 @@ fun NoteListScreen(
                         onDelete = {
                             repository.deleteNote(note.id)
                             refresh()
+
                             scope.launch {
                                 snackbarHostState.showSnackbar("Заметка удалена")
                             }
@@ -79,6 +107,12 @@ fun NoteListScreen(
                         onToggleImportant = {
                             repository.updateNote(
                                 note.copy(isImportant = !note.isImportant)
+                            )
+                            refresh()
+                        },
+                        onToggleCompleted = {
+                            repository.updateNote(
+                                note.copy(isCompleted = !note.isCompleted)
                             )
                             refresh()
                         }
@@ -100,6 +134,7 @@ fun NoteListScreen(
                         isImportant = important
                     )
                 )
+
                 refresh()
                 showAddDialog = false
 
@@ -116,33 +151,59 @@ fun NoteCard(
     note: Note,
     onClick: () -> Unit,
     onDelete: () -> Unit,
-    onToggleImportant: () -> Unit
+    onToggleImportant: () -> Unit,
+    onToggleCompleted: () -> Unit
 ) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onClick() },
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (note.isCompleted) {
+                MaterialTheme.colorScheme.surfaceVariant
+            } else {
+                MaterialTheme.colorScheme.surface
+            }
+        )
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(12.dp)
         ) {
+            Checkbox(
+                checked = note.isCompleted,
+                onCheckedChange = {
+                    onToggleCompleted()
+                }
+            )
+
             Column(
                 modifier = Modifier.weight(1f)
             ) {
                 Text(
                     text = note.title.ifBlank { "Без заголовка" },
-                    style = MaterialTheme.typography.titleMedium
+                    style = MaterialTheme.typography.titleMedium,
+                    textDecoration = if (note.isCompleted) {
+                        TextDecoration.LineThrough
+                    } else {
+                        TextDecoration.None
+                    }
                 )
 
                 if (note.content.isNotBlank()) {
                     Spacer(modifier = Modifier.height(4.dp))
+
                     Text(
                         text = note.content,
                         style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 2
+                        maxLines = 2,
+                        textDecoration = if (note.isCompleted) {
+                            TextDecoration.LineThrough
+                        } else {
+                            TextDecoration.None
+                        }
                     )
                 }
             }

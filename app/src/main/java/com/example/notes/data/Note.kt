@@ -6,5 +6,6 @@ data class Note(
     val id: String = UUID.randomUUID().toString(),
     val title: String,
     val content: String,
-    val isImportant: Boolean = false
+    val isImportant: Boolean = false,
+    val isCompleted: Boolean = false
 )
