@@ -4,13 +4,26 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.notes.data.Note
 import com.example.notes.data.NoteRepository
+import com.example.notes.notifications.NoteReminderScheduler
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 
-class NoteViewModel(private val repository: NoteRepository) : ViewModel() {
+class NoteViewModel(
+    private val repository: NoteRepository,
+    private val reminderScheduler: NoteReminderScheduler
+) : ViewModel() {
 
     private val _filter = MutableStateFlow(NoteRepository.Filter.ALL)
     private val _sortOrder = MutableStateFlow(NoteRepository.SortOrder.BY_DATE)
+
+    private val _selectedNote = MutableStateFlow<Note?>(null)
+    val selectedNote: StateFlow<Note?> = _selectedNote.asStateFlow()
+
+    fun loadNoteById(id: String) {
+        viewModelScope.launch {
+            _selectedNote.value = repository.getById(id)
+        }
+    }
 
     val notes: StateFlow<List<Note>> = combine(_filter, _sortOrder) { filter, sort ->
         filter to sort
@@ -36,9 +49,26 @@ class NoteViewModel(private val repository: NoteRepository) : ViewModel() {
         _sortOrder.value = order
     }
 
-    fun addNote(title: String, content: String, isImportant: Boolean) {
+    fun addNote(
+        title: String,
+        content: String,
+        isImportant: Boolean,
+        reminderAt: String? = null
+    ) {
         viewModelScope.launch {
-            repository.addNote(Note(title = title, content = content, isImportant = isImportant))
+            val note = Note(
+                title = title,
+                content = content,
+                isImportant = isImportant,
+                reminderAt = reminderAt
+            )
+
+            repository.addNote(note)
+
+            if (note.isImportant && note.reminderAt != null) {
+                reminderScheduler.schedule(note)
+            }
+
             _message.emit("Заметка добавлена")
         }
     }
@@ -46,12 +76,25 @@ class NoteViewModel(private val repository: NoteRepository) : ViewModel() {
     fun updateNote(note: Note) {
         viewModelScope.launch {
             repository.updateNote(note)
+
+            if (note.isImportant && note.reminderAt != null) {
+                reminderScheduler.schedule(note)
+            } else {
+                reminderScheduler.cancel(note)
+            }
+
             _message.emit("Изменения сохранены")
         }
     }
 
     fun deleteNote(id: String) {
         viewModelScope.launch {
+            val note = repository.getById(id)
+
+            if (note != null) {
+                reminderScheduler.cancel(note)
+            }
+
             repository.deleteNote(id)
             _message.emit("Заметка удалена")
         }
@@ -59,7 +102,14 @@ class NoteViewModel(private val repository: NoteRepository) : ViewModel() {
 
     fun toggleImportant(note: Note) {
         viewModelScope.launch {
-            repository.updateNote(note.copy(isImportant = !note.isImportant))
+            val updated = note.copy(isImportant = !note.isImportant)
+            repository.updateNote(updated)
+
+            if (updated.isImportant && updated.reminderAt != null) {
+                reminderScheduler.schedule(updated)
+            } else {
+                reminderScheduler.cancel(updated)
+            }
         }
     }
 

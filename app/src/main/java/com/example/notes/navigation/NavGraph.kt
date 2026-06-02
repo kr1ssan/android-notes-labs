@@ -1,6 +1,7 @@
 package com.example.notes.navigation
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -16,25 +17,38 @@ object Routes {
 }
 
 @Composable
-fun NavGraph(navController: NavHostController) {
+fun NavGraph(
+    navController: NavHostController,
+    startNoteId: String? = null
+) {
     NavHost(
         navController = navController,
         startDestination = Routes.NOTE_LIST
     ) {
         composable(Routes.NOTE_LIST) {
             NoteListScreen(
-                onNoteClick = { noteId -> navController.navigate(Routes.noteDetail(noteId)) }
+                onNoteClick = { noteId ->
+                    navController.navigate(Routes.noteDetail(noteId))
+                }
             )
         }
+
         composable(
             route = Routes.NOTE_DETAIL,
             arguments = listOf(navArgument("noteId") { type = NavType.StringType })
         ) { backStackEntry ->
             val noteId = backStackEntry.arguments?.getString("noteId")
+
             NoteDetailScreen(
                 noteId = noteId,
                 onBack = { navController.popBackStack() }
             )
+        }
+    }
+
+    LaunchedEffect(startNoteId) {
+        if (startNoteId != null) {
+            navController.navigate(Routes.noteDetail(startNoteId))
         }
     }
 }

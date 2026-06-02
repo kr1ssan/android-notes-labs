@@ -24,17 +24,27 @@ fun NoteDetailScreen(
         return
     }
 
-    val notes by viewModel.notes.collectAsState()
-    val existingNote = notes.find { it.id == noteId }
+    LaunchedEffect(noteId) {
+        viewModel.loadNoteById(noteId)
+    }
+
+    val existingNote by viewModel.selectedNote.collectAsState()
 
     if (existingNote == null) {
-        LaunchedEffect(Unit) { onBack() }
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = androidx.compose.ui.Alignment.Center
+        ) {
+            CircularProgressIndicator()
+        }
         return
     }
 
-    var title by remember(existingNote) { mutableStateOf(existingNote.title) }
-    var content by remember(existingNote) { mutableStateOf(existingNote.content) }
-    var isImportant by remember(existingNote) { mutableStateOf(existingNote.isImportant) }
+    val note = existingNote!!
+
+    var title by remember(note) { mutableStateOf(note.title) }
+    var content by remember(note) { mutableStateOf(note.content) }
+    var isImportant by remember(note) { mutableStateOf(note.isImportant) }
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -50,16 +60,26 @@ fun NoteDetailScreen(
                 title = { Text("Заметка") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Назад"
+                        )
                     }
                 },
                 actions = {
                     IconButton(onClick = { isImportant = !isImportant }) {
                         Icon(
-                            imageVector = if (isImportant) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                            imageVector = if (isImportant) {
+                                Icons.Filled.Star
+                            } else {
+                                Icons.Outlined.StarBorder
+                            },
                             contentDescription = "Важная",
-                            tint = if (isImportant) Color(0xFFFFC107)
-                            else MaterialTheme.colorScheme.onSurfaceVariant
+                            tint = if (isImportant) {
+                                Color(0xFFFFC107)
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
                         )
                     }
                 }
@@ -67,6 +87,7 @@ fun NoteDetailScreen(
         },
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { paddingValues ->
+
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -81,6 +102,7 @@ fun NoteDetailScreen(
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true
             )
+
             OutlinedTextField(
                 value = content,
                 onValueChange = { content = it },
@@ -90,12 +112,27 @@ fun NoteDetailScreen(
                     .weight(1f),
                 maxLines = Int.MAX_VALUE
             )
+
+            if (note.reminderAt != null) {
+                Text(
+                    text = "Напоминание: ${note.reminderAt}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+
             Button(
                 onClick = {
                     if (title.isBlank() && content.isBlank()) return@Button
+
                     viewModel.updateNote(
-                        existingNote.copy(title = title, content = content, isImportant = isImportant)
+                        note.copy(
+                            title = title,
+                            content = content,
+                            isImportant = isImportant
+                        )
                     )
+
                     onBack()
                 },
                 modifier = Modifier.fillMaxWidth()

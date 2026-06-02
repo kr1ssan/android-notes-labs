@@ -1,5 +1,8 @@
 package com.example.notes.ui
 
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -11,12 +14,19 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.example.notes.data.Note
 import com.example.notes.data.NoteRepository
 import org.koin.androidx.compose.koinViewModel
-import androidx.compose.foundation.clickable
+import java.time.LocalDateTime
+import android.app.Activity
+import android.content.Intent
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -32,7 +42,6 @@ fun NoteListScreen(
     var showAddDialog by remember { mutableStateOf(false) }
     var noteToEdit by remember { mutableStateOf<Note?>(null) }
     var isLoading by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
         viewModel.message.collect { msg ->
@@ -46,9 +55,11 @@ fun NoteListScreen(
                 title = { Text("Мои заметки") },
                 actions = {
                     var showSortMenu by remember { mutableStateOf(false) }
+
                     IconButton(onClick = { showSortMenu = true }) {
                         Icon(Icons.Default.List, contentDescription = "Сортировка")
                     }
+
                     DropdownMenu(
                         expanded = showSortMenu,
                         onDismissRequest = { showSortMenu = false }
@@ -60,10 +71,12 @@ fun NoteListScreen(
                                 showSortMenu = false
                             },
                             trailingIcon = {
-                                if (currentSort == NoteRepository.SortOrder.BY_DATE)
+                                if (currentSort == NoteRepository.SortOrder.BY_DATE) {
                                     Icon(Icons.Default.Check, contentDescription = null)
+                                }
                             }
                         )
+
                         DropdownMenuItem(
                             text = { Text("По заголовку") },
                             onClick = {
@@ -71,8 +84,9 @@ fun NoteListScreen(
                                 showSortMenu = false
                             },
                             trailingIcon = {
-                                if (currentSort == NoteRepository.SortOrder.BY_TITLE)
+                                if (currentSort == NoteRepository.SortOrder.BY_TITLE) {
                                     Icon(Icons.Default.Check, contentDescription = null)
+                                }
                             }
                         )
                     }
@@ -103,7 +117,6 @@ fun NoteListScreen(
                 .fillMaxSize()
                 .padding(paddingValues)
         ) {
-            // Фильтры
             FilterChipsRow(
                 currentFilter = currentFilter,
                 onFilterSelected = { viewModel.setFilter(it) }
@@ -147,8 +160,8 @@ fun NoteListScreen(
         NoteEditDialog(
             title = "Новая заметка",
             onDismiss = { showAddDialog = false },
-            onConfirm = { title, content, important ->
-                viewModel.addNote(title, content, important)
+            onConfirm = { title, content, important, reminderAt ->
+                viewModel.addNote(title, content, important, reminderAt)
                 showAddDialog = false
             }
         )
@@ -160,9 +173,17 @@ fun NoteListScreen(
             initialTitle = note.title,
             initialContent = note.content,
             initialImportant = note.isImportant,
+            initialReminderAt = note.reminderAt,
             onDismiss = { noteToEdit = null },
-            onConfirm = { title, content, important ->
-                viewModel.updateNote(note.copy(title = title, content = content, isImportant = important))
+            onConfirm = { title, content, important, reminderAt ->
+                viewModel.updateNote(
+                    note.copy(
+                        title = title,
+                        content = content,
+                        isImportant = important,
+                        reminderAt = reminderAt
+                    )
+                )
                 noteToEdit = null
             }
         )
@@ -185,11 +206,13 @@ fun FilterChipsRow(
             onClick = { onFilterSelected(NoteRepository.Filter.ALL) },
             label = { Text("Все") }
         )
+
         FilterChip(
             selected = currentFilter == NoteRepository.Filter.IMPORTANT,
             onClick = { onFilterSelected(NoteRepository.Filter.IMPORTANT) },
             label = { Text("Важные") }
         )
+
         FilterChip(
             selected = currentFilter == NoteRepository.Filter.COMPLETED,
             onClick = { onFilterSelected(NoteRepository.Filter.COMPLETED) },
@@ -197,18 +220,81 @@ fun FilterChipsRow(
         )
     }
 }
+
 @Composable
 fun NoteEditDialog(
     title: String,
     initialTitle: String = "",
     initialContent: String = "",
     initialImportant: Boolean = false,
+    initialReminderAt: String? = null,
     onDismiss: () -> Unit,
-    onConfirm: (String, String, Boolean) -> Unit
+    onConfirm: (String, String, Boolean, String?) -> Unit
 ) {
+    val context = LocalContext.current
+
     var noteTitle by remember { mutableStateOf(initialTitle) }
     var noteContent by remember { mutableStateOf(initialContent) }
     var isImportant by remember { mutableStateOf(initialImportant) }
+    var reminderAt by remember { mutableStateOf(initialReminderAt ?: "") }
+
+    val speechLauncher =
+        rememberLauncherForActivityResult(
+            ActivityResultContracts.StartActivityForResult()
+        ) { result ->
+            if (result.resultCode == Activity.RESULT_OK) {
+                val text = result.data
+                    ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                    ?.firstOrNull()
+
+                if (!text.isNullOrBlank()) {
+                    noteContent += if (noteContent.isBlank()) text else "\n$text"
+                }
+            }
+        }
+
+    fun startSpeechRecognition() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+            )
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE,
+                Locale.getDefault()
+            )
+            putExtra(
+                RecognizerIntent.EXTRA_PROMPT,
+                "Продиктуйте текст заметки"
+            )
+        }
+
+        speechLauncher.launch(intent)
+    }
+
+    fun pickReminderDateTime() {
+        val now = LocalDateTime.now()
+
+        DatePickerDialog(
+            context,
+            { _, year, month, day ->
+                TimePickerDialog(
+                    context,
+                    { _, hour, minute ->
+                        reminderAt = LocalDateTime
+                            .of(year, month + 1, day, hour, minute)
+                            .toString()
+                    },
+                    now.hour,
+                    now.minute,
+                    true
+                ).show()
+            },
+            now.year,
+            now.monthValue - 1,
+            now.dayOfMonth
+        ).show()
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -222,7 +308,9 @@ fun NoteEditDialog(
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
                 )
+
                 Spacer(modifier = Modifier.height(12.dp))
+
                 OutlinedTextField(
                     value = noteContent,
                     onValueChange = { noteContent = it },
@@ -231,23 +319,80 @@ fun NoteEditDialog(
                         .fillMaxWidth()
                         .height(140.dp)
                 )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                OutlinedButton(
+                    onClick = { startSpeechRecognition() },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        Icons.Default.Mic,
+                        contentDescription = null
+                    )
+
+                    Spacer(modifier = Modifier.width(8.dp))
+
+                    Text("Голосовой ввод")
+                }
+
                 Spacer(modifier = Modifier.height(12.dp))
+
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(
                         checked = isImportant,
-                        onCheckedChange = { isImportant = it }
+                        onCheckedChange = {
+                            isImportant = it
+                            if (!it) reminderAt = ""
+                        }
                     )
                     Text("Важная заметка")
+                }
+
+                if (isImportant) {
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Button(
+                        onClick = { pickReminderDateTime() },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            if (reminderAt.isBlank())
+                                "Выбрать дату и время напоминания"
+                            else
+                                "Напоминание: $reminderAt"
+                        )
+                    }
+
+                    if (reminderAt.isNotBlank()) {
+                        TextButton(
+                            onClick = { reminderAt = "" },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Убрать напоминание")
+                        }
+                    }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(noteTitle, noteContent, isImportant) }) {
+            TextButton(
+                onClick = {
+                    onConfirm(
+                        noteTitle,
+                        noteContent,
+                        isImportant,
+                        reminderAt.ifBlank { null }
+                    )
+                }
+            ) {
                 Text("Сохранить")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Отмена") }
+            TextButton(onClick = onDismiss) {
+                Text("Отмена")
+            }
         }
     )
 }
@@ -303,6 +448,15 @@ fun NoteCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2
+                    )
+                }
+
+                if (note.reminderAt != null) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Напоминание: ${note.reminderAt}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
             }
